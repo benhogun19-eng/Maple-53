@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="53초">
+    <meta name="theme-color" content="#000000">
+    <title>메이플 재획 53칸 원형 초시계</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100dvh;
+            background-color: #000000;
+            color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Malgun Gothic", sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: manipulation;
+        }
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding:
+                max(16px, env(safe-area-inset-top))
+                max(16px, env(safe-area-inset-right))
+                max(16px, env(safe-area-inset-bottom))
+                max(16px, env(safe-area-inset-left));
+        }
+        .wrapper {
+            position: relative;
+            width: min(86vw, 86dvh, 520px);
+            aspect-ratio: 1 / 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        svg {
+            width: 100%;
+            height: 100%;
+            overflow: visible;
+        }
+        .center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+        .badge {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            margin-bottom: 6px;
+        }
+        .time {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-variant-numeric: tabular-nums;
+            font-size: clamp(60px, 18vw, 96px);
+            font-weight: 800;
+            line-height: 1;
+        }
+        .sub {
+            margin-top: 10px;
+            font-size: 13px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.75);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.4);
+        }
+        .dot.running {
+            background: #ffffff;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.35; }
+        }
+        .segment {
+            transition: fill 0.12s ease, opacity 0.12s ease, filter 0.12s ease;
+        }
+        .segment-active {
+            filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.85));
+        }
+        @keyframes pulseFlash {
+            0% { transform: scale(1); filter: drop-shadow(0 0 0px rgba(255, 255, 255, 0)); }
+            30% { transform: scale(1.04); filter: drop-shadow(0 0 28px rgba(255, 255, 255, 0.9)); }
+            100% { transform: scale(1); filter: drop-shadow(0 0 0px rgba(255, 255, 255, 0)); }
+        }
+        .flash-effect {
+            animation: pulseFlash 0.55s ease-out;
+        }
+    </style>
+</head>
+<body>
+    <div id="timerWrapper" class="wrapper" role="button" tabindex="0" aria-label="터치로 시작 또는 일시정지, 길게 눌러 리셋">
+        <svg viewBox="0 0 400 400">
+            <circle cx="200" cy="200" r="126" fill="#000000" stroke="rgba(255,255,255,0.22)" stroke-width="2"></circle>
+            <circle cx="200" cy="200" r="184" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1"></circle>
+            <g id="segmentsGroup"></g>
+        </svg>
+        <div class="center">
+            <span class="badge">카운트업 · 53칸</span>
+            <div id="timeDisplay" class="time">0</div>
+            <div class="sub">
+                <span id="statusDot" class="dot"></span>
+                <span id="statusText">대기 중</span>
+                <span style="opacity:0.4">|</span>
+                <span id="loopCountText">0회 완료</span>
+            </div>
+        </div>
+    </div>
+    <script>
+        const TOTAL = 53;
+        const VOLUME = 0.6;
+        const LONG_PRESS_MS = 700;
+        let elapsed = 0;
+        let loopCount = 0;
+        let isRunning = false;
+        let timerId = null;
+        let loopResetTimeoutId = null;
+        let audioCtx = null;
+        let wakeLock = null;
+        let pressTimer = null;
+        let didLongPress = false;
+        const wrapper = document.getElementById('timerWrapper');
+        const group = document.getElementById('segmentsGroup');
+        const timeEl = document.getElementById('timeDisplay');
+        const dotEl = document.getElementById('statusDot');
+        const statusEl = document.getElementById('statusText');
+        const loopEl = document.getElementById('loopCountText');
+        const segments = [];
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+
+        for (let i = 0; i < TOTAL; i++) {
+            const step = 360 / TOTAL;
+            const sRad = ((-90 + i * step + 0.8) * Math.PI) / 180;
+            const eRad = ((-90 + (i + 1) * step - 0.8) * Math.PI) / 180;
+            const x1 = (200 + 178 * Math.cos(sRad)).toFixed(2);
+            const y1 = (200 + 178 * Math.sin(sRad)).toFixed(2);
+            const x2 = (200 + 178 * Math.cos(eRad)).toFixed(2);
+            const y2 = (200 + 178 * Math.sin(eRad)).toFixed(2);
+            const x3 = (200 + 136 * Math.cos(eRad)).toFixed(2);
+            const y3 = (200 + 136 * Math.sin(eRad)).toFixed(2);
+            const x4 = (200 + 136 * Math.cos(sRad)).toFixed(2);
+            const y4 = (200 + 136 * Math.sin(sRad)).toFixed(2);
+            const p = document.createElementNS(SVG_NS, 'path');
+            p.setAttribute('d', `M ${x1} ${y1} A 178 178 0 0 1 ${x2} ${y2} L ${x3} ${y3} A 136 136 0 0 0 ${x4} ${y4} Z`);
+            p.setAttribute('class', 'segment');
+            group.appendChild(p);
+            segments.push(p);
+        }
+
+        function render() {
+            timeEl.textContent = String(elapsed);
+            loopEl.textContent = `${loopCount}회 완료`;
+            segments.forEach((el, idx) => {
+                el.classList.remove('segment-active');
+                if (idx === elapsed - 1 && elapsed > 0) {
+                    el.setAttribute('fill', '#FFFFFF');
+                    el.setAttribute('opacity', '1');
+                    el.classList.add('segment-active');
+                } else if (idx < elapsed) {
+                    el.setAttribute('fill', '#FFFFFF');
+                    el.setAttribute('opacity', '0.95');
+                } else {
+                    el.setAttribute('fill', 'rgba(255, 255, 255, 0.15)');
+                    el.setAttribute('opacity', '1');
+                }
+            });
+            dotEl.classList.toggle('running', isRunning);
+            statusEl.textContent = isRunning ? '진행 중' : (elapsed === 0 ? '대기 중' : '일시정지');
+        }
+
+        function unlockAudio() {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            if (!audioCtx) audioCtx = new Ctx();
+            if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        }
+
+        function beep(freq, dur, type) {
+            try {
+                unlockAudio();
+                if (!audioCtx) return;
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, now);
+                gain.gain.setValueAtTime(0, now);
+                gain.gain.linearRampToValueAtTime(VOLUME * 0.6, now + 0.012);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + dur + 0.02);
+            } catch (_) {}
+        }
+
+        function flash() {
+            wrapper.classList.remove('flash-effect');
+            void wrapper.offsetWidth;
+            wrapper.classList.add('flash-effect');
+        }
+
+        async function lockScreen() {
+            if (!('wakeLock' in navigator) || wakeLock) return;
+            try {
+                wakeLock = await navigator.wakeLock.request('screen');
+                wakeLock.addEventListener('release', () => { wakeLock = null; });
+            } catch (_) {}
+        }
+
+        function unlockScreen() {
+            if (!wakeLock) return;
+            wakeLock.release().catch(() => {});
+            wakeLock = null;
+        }
+
+        function tick() {
+            elapsed++;
+            if (elapsed === 51 || elapsed === 52) {
+                beep(660, 0.16, 'sine');
+                render();
+                return;
+            }
+            if (elapsed >= TOTAL) {
+                loopCount++;
+                beep(1046.5, 0.38, 'triangle');
+                flash();
+                render();
+                clearTimeout(loopResetTimeoutId);
+                loopResetTimeoutId = setTimeout(() => {
+                    if (isRunning) {
+                        elapsed = 0;
+                        render();
+                    }
+                }, 180);
+            } else {
+                render();
+            }
+        }
+
+        function toggle() {
+            unlockAudio();
+            if (isRunning) {
+                isRunning = false;
+                clearInterval(timerId);
+                clearTimeout(loopResetTimeoutId);
+                timerId = null;
+                unlockScreen();
+            } else {
+                if (elapsed >= TOTAL) elapsed = 0;
+                isRunning = true;
+                timerId = setInterval(tick, 1000);
+                lockScreen();
+            }
+            render();
+        }
+
+        function reset() {
+            isRunning = false;
+            clearInterval(timerId);
+            clearTimeout(loopResetTimeoutId);
+            timerId = null;
+            elapsed = 0;
+            loopCount = 0;
+            unlockScreen();
+            flash();
+            render();
+        }
+
+        wrapper.addEventListener('pointerdown', () => {
+            didLongPress = false;
+            clearTimeout(pressTimer);
+            pressTimer = setTimeout(() => {
+                didLongPress = true;
+                reset();
+            }, LONG_PRESS_MS);
+        });
+        wrapper.addEventListener('pointerup', () => {
+            clearTimeout(pressTimer);
+            if (!didLongPress) toggle();
+        });
+        wrapper.addEventListener('pointercancel', () => clearTimeout(pressTimer));
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && isRunning) lockScreen();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                toggle();
+            } else if (e.key.toLowerCase() === 'r') {
+                reset();
+            }
+        });
+        render();
+    </script>
+</body>
+</html>
